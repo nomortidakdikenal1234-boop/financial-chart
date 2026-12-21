@@ -810,7 +810,7 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-[#142B4A] mb-1">Nominal (Rp)</label>
-            <input id="tx-amount" type="number" min="1" required placeholder="0" class="w-full px-3 py-2 text-sm border border-[#E8ECF1] rounded-xl" />
+            <input id="tx-amount" type="text" inputmode="numeric" required placeholder="0" class="w-full px-3 py-2 text-sm border border-[#E8ECF1] rounded-xl currency-input" />
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -862,7 +862,7 @@
         </div>
         <div>
           <label class="block text-xs font-medium text-[#142B4A] mb-1">Target Tabungan (Rp)</label>
-          <input id="sv-target" type="number" min="1" required class="w-full px-3 py-2 text-sm border border-[#E8ECF1] rounded-xl" />
+          <input id="sv-target" type="text" inputmode="numeric" required placeholder="0" class="w-full px-3 py-2 text-sm border border-[#E8ECF1] rounded-xl currency-input" />
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
@@ -981,6 +981,17 @@
       const num = Number(amount) || 0;
       const prefix = num < 0 ? '-Rp' : 'Rp';
       return prefix + Math.abs(Math.round(num)).toLocaleString('id-ID');
+    }
+
+    function parseFormattedNumber(val) {
+      if (val === null || val === undefined) return 0;
+      const cleaned = String(val).replace(/[^\d-]/g, '');
+      return Number(cleaned) || 0;
+    }
+
+    function formatInputThousands(el) {
+      const digits = el.value.replace(/[^\d]/g, '');
+      el.value = digits ? Number(digits).toLocaleString('id-ID') : '';
     }
 
     function formatDateIndo(dateStr) {
@@ -1226,10 +1237,10 @@
         const isPos = t.type === 'income' || t.type === 'savings_withdraw';
         const sign = isPos ? '+' : (t.type === 'transfer' ? '' : '-');
         return `
-          <div class="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-[#142B4A]/[0.015] transition-colors">
+          <div onclick="if(state.editMode) openEditTx('${t.id}')" class="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-[#142B4A]/[0.015] transition-colors ${state.editMode ? 'cursor-pointer ring-1 ring-inset ring-[#142B4A]/15' : ''}">
             <div class="min-w-0">
               <div class="text-sm font-medium text-[#142B4A] truncate">${t.name}</div>
-              <div class="text-xs text-[#8793A3] mt-0.5">${TYPE_LABELS[t.type] || t.type} · ${t.owner === 'para' ? 'Para' : 'Bunda Ira'} · ${formatDateIndo(t.date)}</div>
+              <div class="text-xs text-[#8793A3] mt-0.5">${TYPE_LABELS[t.type] || t.type} · ${t.owner === 'para' ? 'Para' : 'Bunda Ira'} · ${formatDateIndo(t.date)}${state.editMode ? ' · Klik untuk edit' : ''}</div>
             </div>
             <div class="text-sm font-semibold text-[#142B4A] whitespace-nowrap">${sign}${formatRupiah(t.amount)}</div>
           </div>
@@ -1435,14 +1446,24 @@
 
       const dates = Object.keys(byDate).sort();
       let running = 0;
-      const balances = [], incomes = [], expenses = [];
+      const labels = [], balances = [], incomes = [], expenses = [];
+
+      // Jika hanya ada 1 tanggal, tambahkan titik awal 'Awal' agar grafik garis tetap terlihat berjalan
+      if (dates.length === 1) {
+        labels.push('Awal');
+        balances.push(0);
+        incomes.push(0);
+        expenses.push(0);
+      }
+
       dates.forEach((d) => {
         running += byDate[d].net;
+        labels.push(d.slice(5));
         balances.push(running);
         incomes.push(byDate[d].income);
         expenses.push(byDate[d].expense);
       });
-      return { labels: dates.map(d => d.slice(5)), balances, incomes, expenses };
+      return { labels, balances, incomes, expenses };
     }
 
     function createSmoothChart(canvasId, labels, datasets) {
@@ -1490,6 +1511,7 @@
 
     function renderCharts() {
       const { labels, balances, incomes, expenses } = buildTimeSeries();
+      const showPoint = labels.length <= 2 ? 4 : 0;
       const baseDataset = (label, data, opacity, dash = []) => ({
         label,
         data,
@@ -1500,8 +1522,9 @@
         fill: opacity === 1,
         tension: 0.4,
         cubicInterpolationMode: 'monotone',
-        pointRadius: 0,
-        pointHoverRadius: 4,
+        pointRadius: showPoint,
+        pointBackgroundColor: '#142B4A',
+        pointHoverRadius: 5,
       });
 
       createSmoothChart('dashboard-overview-chart', labels, [
@@ -1558,6 +1581,10 @@
       state.editMode = typeof force === 'boolean' ? force : !state.editMode;
       document.body.classList.toggle('edit-mode-active', state.editMode);
       document.getElementById('edit-mode-bar').classList.toggle('hidden', !state.editMode);
+      renderDashboardRecent();
+      if (state.editMode) {
+        showToast('Edit Mode aktif: klik angka saldo atau baris transaksi untuk mengedit.');
+      }
     }
 
     function togglePrivacy() {
@@ -1575,7 +1602,7 @@
       document.getElementById('tx-owner').value = tx.owner;
       document.getElementById('tx-name').value = tx.name;
       document.getElementById('tx-type').value = tx.type;
-      document.getElementById('tx-amount').value = tx.amount;
+      document.getElementById('tx-amount').value = Number(tx.amount || 0).toLocaleString('id-ID');
       document.getElementById('tx-date').value = tx.date;
       document.getElementById('tx-time').value = tx.time || '12:00';
       document.getElementById('tx-category').value = tx.category || '';
@@ -1724,26 +1751,42 @@
       });
 
       // Privacy & Edit Mode
-      document.getElementById('privacy-toggle-desktop').addEventListener('click', togglePrivacy);
-      document.getElementById('privacy-toggle-mobile').addEventListener('click', togglePrivacy);
-      document.getElementById('edit-mode-toggle-desktop').addEventListener('click', () => toggleEditMode());
-      document.getElementById('edit-mode-toggle-mobile').addEventListener('click', () => toggleEditMode());
-      document.getElementById('edit-mode-cancel').addEventListener('click', () => toggleEditMode(false));
-      document.getElementById('edit-mode-exit').addEventListener('click', () => toggleEditMode(false));
-
-      // Open Add Transaction Modal
       const openAddTx = () => {
+        document.getElementById('tx-modal-title').textContent = 'Tambah Transaksi';
         document.getElementById('tx-form').reset();
         document.getElementById('tx-id').value = '';
-        document.getElementById('tx-modal-title').textContent = 'Tambah Transaksi';
-        document.getElementById('tx-owner').value = state.activeProfile === 'combined' ? 'para' : state.activeProfile;
+        document.getElementById('tx-owner').value = state.activeProfile === 'bunda_ira' ? 'bunda_ira' : 'para';
         document.getElementById('tx-date').value = getTodayISO();
         document.getElementById('tx-time').value = getNowTime();
         document.getElementById('tx-modal').classList.remove('hidden');
       };
+
+      document.getElementById('privacy-toggle-desktop').addEventListener('click', togglePrivacy);
+      document.getElementById('privacy-toggle-mobile').addEventListener('click', togglePrivacy);
+      document.getElementById('edit-mode-toggle-desktop').addEventListener('click', () => toggleEditMode());
+      document.getElementById('edit-mode-toggle-mobile').addEventListener('click', () => toggleEditMode());
+      document.getElementById('edit-mode-exit').addEventListener('click', () => toggleEditMode(false));
+      document.getElementById('edit-mode-cancel').addEventListener('click', () => toggleEditMode(false));
+      document.getElementById('edit-add-tx-btn').addEventListener('click', openAddTx);
       document.getElementById('dashboard-add-tx').addEventListener('click', openAddTx);
       document.getElementById('history-add-tx').addEventListener('click', openAddTx);
-      document.getElementById('edit-add-tx-btn').addEventListener('click', openAddTx);
+
+      // Format titik ribuan otomatis pada input nominal
+      document.querySelectorAll('.currency-input').forEach((el) => {
+        el.addEventListener('input', () => formatInputThousands(el));
+      });
+
+      // Klik kartu saldo saat Edit Mode aktif untuk langsung menyesuaikan saldo
+      const cardBal = document.getElementById('card-balance');
+      if (cardBal && cardBal.parentElement) {
+        cardBal.parentElement.addEventListener('click', () => {
+          if (!state.editMode) return;
+          openAddTx();
+          document.getElementById('tx-type').value = 'adjustment';
+          document.getElementById('tx-name').value = 'Penyesuaian Saldo';
+          document.getElementById('tx-modal-title').textContent = 'Penyesuaian Saldo';
+        });
+      }
 
       // Submit Transaction Form
       document.getElementById('tx-form').addEventListener('submit', async (e) => {
@@ -1753,7 +1796,7 @@
           owner: document.getElementById('tx-owner').value,
           name: document.getElementById('tx-name').value.trim(),
           type: document.getElementById('tx-type').value,
-          amount: Number(document.getElementById('tx-amount').value),
+          amount: parseFormattedNumber(document.getElementById('tx-amount').value),
           date: document.getElementById('tx-date').value,
           time: document.getElementById('tx-time').value,
           category: document.getElementById('tx-category').value,
@@ -1761,6 +1804,10 @@
           updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
           updatedBy: state.user ? state.user.email : 'unknown',
         };
+        if (payload.amount <= 0) {
+          showToast('Nominal harus lebih dari 0.');
+          return;
+        }
         try {
           if (id) {
             await primaryDb.collection('transactions').doc(id).update(payload);
@@ -1788,7 +1835,7 @@
         const payload = {
           owner: document.getElementById('sv-owner').value,
           name: document.getElementById('sv-name').value.trim(),
-          target: Number(document.getElementById('sv-target').value),
+          target: parseFormattedNumber(document.getElementById('sv-target').value),
           balance: 0,
           startDate: document.getElementById('sv-start').value,
           targetDate: document.getElementById('sv-end').value,
@@ -1904,4 +1951,4 @@
     });
   </script>
 </body>
-</html>a
+</html>
